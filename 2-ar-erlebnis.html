@@ -4,14 +4,31 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>LEAP AR — Now Visible</title>
-  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-image.prod.js"></script>
-  <script src="https://cdn.jsdelivr.net/gh/aframevr/aframe@1.4.0/dist/aframe.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-image-aframe.prod.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { overflow: hidden; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+    body {
+      background: #000;
+      color: #fff;
+      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      height: 100dvh;
+      overflow: hidden;
+    }
 
-    /* Upload-Overlay — erscheint wenn keine targets.mind geladen */
+    #log {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 200;
+      background: rgba(0,0,0,0.85);
+      padding: 16px;
+      font-size: 12px;
+      line-height: 1.8;
+      max-height: 50vh;
+      overflow-y: auto;
+    }
+    .log-ok { color: #44ff88; }
+    .log-wait { color: #ffaa44; }
+    .log-err { color: #ff4444; }
+
     #upload-overlay {
       position: fixed;
       inset: 0;
@@ -29,7 +46,6 @@
       font-size: 20px;
       font-weight: 300;
       color: #fff;
-      letter-spacing: 0.04em;
     }
     #upload-overlay p {
       font-size: 13px;
@@ -37,224 +53,203 @@
       line-height: 1.7;
       max-width: 300px;
     }
-    #mind-upload {
-      display: none;
-    }
+    #mind-upload { display: none; }
     #upload-btn {
       background: #00aaff;
       color: #000;
       border: none;
       border-radius: 100px;
       padding: 14px 32px;
-      font-size: 14px;
+      font-size: 15px;
       font-weight: 500;
       cursor: pointer;
     }
     #upload-overlay.hidden { display: none; }
 
-    /* Status Bar */
     #status-bar {
       position: fixed;
       bottom: 0; left: 0; right: 0;
-      z-index: 50;
-      padding: 16px 24px 32px;
-      background: linear-gradient(to top, rgba(0,0,0,0.8), transparent);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-    }
-    #status-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
+      z-index: 150;
+      padding: 16px 24px 36px;
+      background: linear-gradient(to top, rgba(0,0,0,0.9), transparent);
+      text-align: center;
     }
     #dot {
+      display: inline-block;
       width: 7px; height: 7px;
       border-radius: 50%;
       background: #ff4444;
+      margin-right: 6px;
       animation: blink 1.4s infinite;
+      vertical-align: middle;
     }
     #dot.found { background: #44ff88; animation: none; }
     @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
     #status-msg {
-      font-size: 11px;
-      letter-spacing: 0.12em;
+      font-size: 12px;
+      letter-spacing: 0.1em;
       text-transform: uppercase;
-      color: rgba(255,255,255,0.6);
-    }
-    #hint {
-      font-size: 11px;
-      color: rgba(255,255,255,0.3);
+      color: rgba(255,255,255,0.7);
     }
 
-    #top-label {
-      position: fixed;
-      top: 20px; left: 50%;
-      transform: translateX(-50%);
-      font-size: 10px;
-      letter-spacing: 0.2em;
-      text-transform: uppercase;
-      color: rgba(255,255,255,0.35);
-      z-index: 50;
-      white-space: nowrap;
-    }
-
+    #ar-container { width: 100%; height: 100%; }
     a-scene { display: block; }
   </style>
 </head>
 <body>
 
-<!-- Upload Overlay -->
+<div id="log"></div>
+
 <div id="upload-overlay">
-  <div style="font-size: 40px; opacity: 0.3;">◎</div>
-  <h2>Schritt 2: AR starten</h2>
-  <p>Lade die Marker-Datei hoch die du in Schritt 1 erstellt hast (<code>targets.mind</code>).</p>
+  <div style="font-size: 36px; opacity: 0.3;">◎</div>
+  <h2>AR starten</h2>
+  <p>Lade die <code>targets.mind</code> Datei die du in Schritt 1 erstellt hast.</p>
   <input type="file" id="mind-upload" accept=".mind">
   <button id="upload-btn" onclick="document.getElementById('mind-upload').click()">
     targets.mind laden
   </button>
-  <p style="font-size:11px; color:rgba(255,255,255,0.2);">Die Kamera startet danach automatisch.</p>
 </div>
-
-<div id="top-label">Roche Diagnostics · LEAP Penzberg</div>
 
 <div id="status-bar">
-  <div id="status-row">
-    <div id="dot"></div>
-    <div id="status-msg">Warte auf Marker-Datei…</div>
-  </div>
-  <div id="hint">Lade zuerst die targets.mind Datei</div>
+  <span id="dot"></span>
+  <span id="status-msg">Warte auf Datei…</span>
 </div>
 
-<!-- AR Scene — wird dynamisch befüllt -->
 <div id="ar-container"></div>
 
 <script>
-const mindUpload = document.getElementById('mind-upload');
-const uploadOverlay = document.getElementById('upload-overlay');
-const dot = document.getElementById('dot');
-const statusMsg = document.getElementById('status-msg');
-const hint = document.getElementById('hint');
-const arContainer = document.getElementById('ar-container');
+  const logEl = document.getElementById('log');
+  const uploadOverlay = document.getElementById('upload-overlay');
+  const dot = document.getElementById('dot');
+  const statusMsg = document.getElementById('status-msg');
+  const arContainer = document.getElementById('ar-container');
 
-mindUpload.addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+  function log(msg, type = 'wait') {
+    const line = document.createElement('div');
+    line.className = 'log-' + type;
+    line.textContent = new Date().toLocaleTimeString() + ' — ' + msg;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+    console.log(msg);
+  }
 
-  const url = URL.createObjectURL(file);
-  uploadOverlay.classList.add('hidden');
-  statusMsg.textContent = 'Kamera startet…';
-  hint.textContent = 'Einen Moment…';
+  function setStatus(msg, found = false) {
+    statusMsg.textContent = msg;
+    dot.className = found ? 'found' : '';
+  }
 
-  // A-Frame Scene dynamisch erstellen
-  arContainer.innerHTML = `
-    <a-scene
-      mindar-image="imageTargetSrc: ${url}; autoStart: true; uiLoading: no; uiError: no; uiScanning: no;"
-      color-space="sRGB"
-      renderer="colorManagement: true, physicallyCorrectLights"
-      vr-mode-ui="enabled: false"
-      device-orientation-permission-ui="enabled: false"
-      embedded
-    >
-      <a-assets>
-        <a-asset-item id="font" src="https://cdn.aframe.io/fonts/Roboto-msdf.json"></a-asset-item>
-      </a-assets>
+  log('Seite geladen', 'ok');
 
-      <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
-
-      <a-entity mindar-image-target="targetIndex: 0">
-
-        <!-- Äußerer Kreis, rotierend -->
-        <a-torus
-          position="0 0 0.01"
-          rotation="0 0 0"
-          radius="0.25"
-          radius-tubular="0.008"
-          color="#00aaff"
-          opacity="0.9"
-          animation="property: rotation; to: 0 0 360; loop: true; dur: 7000; easing: linear"
-        ></a-torus>
-
-        <!-- Innerer Kreis, gegenläufig -->
-        <a-torus
-          position="0 0 0.01"
-          rotation="0 0 0"
-          radius="0.20"
-          radius-tubular="0.003"
-          color="#ffffff"
-          opacity="0.35"
-          animation="property: rotation; to: 0 0 -360; loop: true; dur: 11000; easing: linear"
-        ></a-torus>
-
-        <!-- Halbtr. Scheibe -->
-        <a-circle
-          position="0 0 0.005"
-          radius="0.19"
-          color="#001a33"
-          opacity="0.6"
-        ></a-circle>
-
-        <!-- Text -->
-        <a-text
-          value="NOW\nVISIBLE"
-          position="0 0.01 0.02"
-          align="center"
-          color="#ffffff"
-          width="0.8"
-          letter-spacing="4"
-          line-height="60"
-          font="https://cdn.aframe.io/fonts/Roboto-msdf.json"
-        ></a-text>
-
-        <!-- Orbit Punkt 1 -->
-        <a-sphere
-          position="0.25 0 0.01"
-          radius="0.018"
-          color="#00ccff"
-          opacity="0.9"
-          animation__pos="property: rotation; from: 0 0 0; to: 0 0 360; loop: true; dur: 4000; easing: linear"
-          animation__scale="property: scale; from: 1 1 1; to: 1.4 1.4 1.4; dir: alternate; loop: true; dur: 1500"
-        ></a-sphere>
-
-        <!-- Orbit Punkt 2 -->
-        <a-sphere
-          position="-0.25 0 0.01"
-          radius="0.012"
-          color="#ffffff"
-          opacity="0.5"
-          animation__scale="property: scale; from: 1 1 1; to: 1.6 1.6 1.6; dir: alternate; loop: true; dur: 2200"
-        ></a-sphere>
-
-      </a-entity>
-    </a-scene>
-  `;
-
-  // Events abgreifen nachdem Scene gebaut ist
-  setTimeout(() => {
-    const scene = arContainer.querySelector('a-scene');
-    if (!scene) return;
-
-    scene.addEventListener('arReady', () => {
-      statusMsg.textContent = 'Bereit — suche Marker';
-      hint.textContent = 'Halte die Kamera auf das cobas i601';
+  // Bibliotheken laden
+  async function loadScript(src, name) {
+    log('Lade ' + name + '…', 'wait');
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = () => { log(name + ' geladen ✓', 'ok'); resolve(); };
+      s.onerror = () => { log(name + ' FEHLER ✗', 'err'); reject(new Error(name + ' failed')); };
+      document.head.appendChild(s);
     });
+  }
 
-    const target = arContainer.querySelector('[mindar-image-target]');
-    if (target) {
-      target.addEventListener('targetFound', () => {
-        dot.classList.add('found');
-        statusMsg.textContent = 'Gerät erkannt';
-        hint.textContent = 'Now visible.';
-      });
-      target.addEventListener('targetLost', () => {
-        dot.classList.remove('found');
-        statusMsg.textContent = 'Bereit — suche Marker';
-        hint.textContent = 'Halte die Kamera auf das cobas i601';
-      });
+  async function init() {
+    try {
+      await loadScript('https://cdn.jsdelivr.net/gh/aframevr/aframe@1.4.0/dist/aframe.min.js', 'A-Frame');
+      await loadScript('https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-image-aframe.prod.js', 'MindAR');
+      log('Alle Bibliotheken bereit ✓', 'ok');
+      setupUpload();
+    } catch(e) {
+      log('Kritischer Fehler beim Laden: ' + e.message, 'err');
     }
-  }, 2000);
-});
+  }
+
+  function setupUpload() {
+    const mindUpload = document.getElementById('mind-upload');
+    mindUpload.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      log('Datei gewählt: ' + file.name, 'ok');
+
+      const url = URL.createObjectURL(file);
+      uploadOverlay.classList.add('hidden');
+      setStatus('AR wird gestartet…');
+      log('AR Scene wird aufgebaut…', 'wait');
+
+      arContainer.innerHTML = `
+        <a-scene
+          mindar-image="imageTargetSrc: ${url}; autoStart: true; uiLoading: no; uiError: no; uiScanning: no;"
+          color-space="sRGB"
+          renderer="colorManagement: true"
+          vr-mode-ui="enabled: false"
+          device-orientation-permission-ui="enabled: false"
+          embedded
+          style="width:100%;height:100dvh;"
+        >
+          <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+          <a-entity mindar-image-target="targetIndex: 0" id="ar-target">
+            <a-torus
+              position="0 0 0.01"
+              radius="0.25"
+              radius-tubular="0.008"
+              color="#00aaff"
+              opacity="0.9"
+              animation="property: rotation; to: 0 0 360; loop: true; dur: 7000; easing: linear"
+            ></a-torus>
+            <a-circle
+              position="0 0 0.005"
+              radius="0.19"
+              color="#001a33"
+              opacity="0.6"
+            ></a-circle>
+            <a-text
+              value="NOW VISIBLE"
+              position="0 0 0.02"
+              align="center"
+              color="#ffffff"
+              width="0.8"
+            ></a-text>
+          </a-entity>
+        </a-scene>
+      `;
+
+      // Events nach kurzem Delay abgreifen
+      setTimeout(() => {
+        const scene = arContainer.querySelector('a-scene');
+        if (!scene) { log('Scene nicht gefunden!', 'err'); return; }
+
+        scene.addEventListener('loaded', () => {
+          log('Scene geladen ✓', 'ok');
+          setStatus('Kamera läuft — Handy auf Bild richten');
+        });
+
+        scene.addEventListener('arReady', () => {
+          log('AR bereit ✓', 'ok');
+          setStatus('Bereit — Handy auf Bild richten');
+        });
+
+        scene.addEventListener('arError', (e) => {
+          log('AR Fehler: ' + JSON.stringify(e.detail), 'err');
+          setStatus('AR Fehler — siehe Log');
+        });
+
+        const target = document.getElementById('ar-target');
+        if (target) {
+          target.addEventListener('targetFound', () => {
+            log('Marker erkannt! ✓', 'ok');
+            setStatus('Erkannt!', true);
+          });
+          target.addEventListener('targetLost', () => {
+            log('Marker verloren', 'wait');
+            setStatus('Suche Marker…');
+          });
+        } else {
+          log('ar-target Element nicht gefunden', 'err');
+        }
+      }, 1500);
+    });
+  }
+
+  init();
 </script>
 </body>
 </html>

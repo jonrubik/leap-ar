@@ -7,13 +7,13 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { background: #000; color: #fff; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; height: 100dvh; overflow: hidden; }
-    #log { position: fixed; top: 0; left: 0; right: 0; z-index: 200; background: rgba(0,0,0,0.9); padding: 12px 16px; font-size: 11px; line-height: 1.9; max-height: 45vh; overflow-y: auto; font-family: monospace; }
+    #log { position: fixed; top: 0; left: 0; right: 0; z-index: 200; background: rgba(0,0,0,0.9); padding: 12px 16px; font-size: 11px; line-height: 1.9; max-height: 40vh; overflow-y: auto; font-family: monospace; }
     .ok { color: #44ff88; } .wait { color: #ffaa44; } .err { color: #ff5555; }
-    #upload-overlay { position: fixed; inset: 0; background: #000; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 24px; text-align: center; gap: 24px; }
-    #upload-overlay h2 { font-size: 20px; font-weight: 300; }
-    #upload-overlay p { font-size: 13px; color: rgba(255,255,255,0.4); line-height: 1.7; max-width: 280px; }
-    #upload-overlay.hidden { display: none; }
-    #mind-upload { display: block; width: 100%; max-width: 300px; padding: 16px; background: #00aaff; color: #000; border: none; border-radius: 100px; font-size: 15px; font-weight: 500; cursor: pointer; }
+    #start-overlay { position: fixed; inset: 0; background: #000; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 24px; text-align: center; gap: 24px; }
+    #start-overlay h2 { font-size: 22px; font-weight: 300; line-height: 1.4; }
+    #start-overlay p { font-size: 13px; color: rgba(255,255,255,0.4); line-height: 1.7; max-width: 280px; }
+    #start-overlay.hidden { display: none; }
+    #start-btn { background: #00aaff; color: #000; border: none; border-radius: 100px; padding: 16px 40px; font-size: 15px; font-weight: 500; cursor: pointer; }
     #status-bar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 150; padding: 16px 24px 36px; background: linear-gradient(to top, rgba(0,0,0,0.9), transparent); text-align: center; }
     #dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ff4444; margin-right: 6px; animation: blink 1.4s infinite; vertical-align: middle; }
     #dot.found { background: #44ff88; animation: none; }
@@ -26,32 +26,36 @@
 
 <div id="log"></div>
 
-<div id="upload-overlay">
-  <div style="font-size: 36px; opacity: 0.3;">◎</div>
-  <h2>AR starten</h2>
-  <p>Wähle die <strong>targets.mind</strong> Datei aus deinen Downloads.</p>
-  <input type="file" id="mind-upload" accept=".mind,*/*">
+<div id="start-overlay">
+  <div style="font-size: 40px; opacity: 0.3;">◎</div>
+  <h2>Now Visible</h2>
+  <p>Halte die Kamera auf das cobas i601 — der Marker wird automatisch erkannt.</p>
+  <button id="start-btn" onclick="startAR()">Kamera starten</button>
+  <p style="font-size:11px; color:rgba(255,255,255,0.2);">Bibliotheken werden im Hintergrund geladen…</p>
 </div>
 
 <div id="status-bar">
   <span id="dot"></span>
-  <span id="status-msg">Bibliotheken werden geladen…</span>
+  <span id="status-msg">Wird geladen…</span>
 </div>
 
 <div id="ar-container"></div>
 
 <script>
   const logEl = document.getElementById('log');
-  const uploadOverlay = document.getElementById('upload-overlay');
+  const startOverlay = document.getElementById('start-overlay');
+  const startBtn = document.getElementById('start-btn');
   const dot = document.getElementById('dot');
   const statusMsg = document.getElementById('status-msg');
   const arContainer = document.getElementById('ar-container');
 
+  // targets.mind liegt im gleichen Ordner
+  const MIND_URL = 'targets.mind';
+
   function log(msg, type) {
     const line = document.createElement('div');
     line.className = type || 'wait';
-    const t = new Date().toLocaleTimeString('de');
-    line.textContent = t + ' — ' + msg;
+    line.textContent = new Date().toLocaleTimeString('de') + ' — ' + msg;
     logEl.appendChild(line);
     logEl.scrollTop = logEl.scrollHeight;
   }
@@ -63,31 +67,27 @@
 
   log('Seite geladen', 'ok');
 
-  // Mehrere CDN-Fallbacks für A-Frame
   const aframeSources = [
     'https://unpkg.com/aframe@1.4.0/dist/aframe.min.js',
     'https://cdnjs.cloudflare.com/ajax/libs/aframe/1.4.0/aframe.min.js',
     'https://cdn.jsdelivr.net/gh/aframevr/aframe@1.4.0/dist/aframe.min.js'
   ];
-
   const mindarSources = [
     'https://unpkg.com/mind-ar@1.2.2/dist/mindar-image-aframe.prod.js',
     'https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-image-aframe.prod.js'
   ];
 
+  let libsReady = false;
+
   function loadScriptFromList(sources, name) {
-    const tryNext = (index) => {
-      if (index >= sources.length) {
-        log(name + ' — alle Quellen fehlgeschlagen ✗', 'err');
-        return Promise.reject(new Error(name + ' failed'));
-      }
-      const src = sources[index];
-      log(name + ' von ' + src.split('/')[2] + '…');
+    const tryNext = (i) => {
+      if (i >= sources.length) return Promise.reject(new Error(name + ' failed'));
+      log(name + ' von ' + sources[i].split('/')[2] + '…');
       return new Promise((res, rej) => {
         const s = document.createElement('script');
-        s.src = src;
+        s.src = sources[i];
         s.onload = () => { log(name + ' OK ✓', 'ok'); res(); };
-        s.onerror = () => { log(name + ' Fehler, versuche nächste Quelle…', 'wait'); tryNext(index + 1).then(res).catch(rej); };
+        s.onerror = () => { log(name + ' Fehler, nächste…', 'wait'); tryNext(i+1).then(res).catch(rej); };
         document.head.appendChild(s);
       });
     };
@@ -98,33 +98,27 @@
     .then(() => loadScriptFromList(mindarSources, 'MindAR'))
     .then(() => {
       log('Alle Libs bereit ✓', 'ok');
-      setStatus('Warte auf Datei…');
-      setupFileInput();
+      setStatus('Bereit — Kamera starten');
+      libsReady = true;
+      startBtn.style.background = '#00aaff';
     })
     .catch(e => {
-      log('Kritischer Fehler: ' + e.message, 'err');
-      setStatus('Ladefehler — Seite neu laden');
+      log('Fehler: ' + e.message, 'err');
+      setStatus('Ladefehler');
     });
 
-  function setupFileInput() {
-    const mindUpload = document.getElementById('mind-upload');
-    mindUpload.addEventListener('change', function(e) {
-      log('Datei gewählt', 'ok');
-      const file = e.target.files && e.target.files[0];
-      if (!file) { log('Keine Datei', 'err'); return; }
-      log('Datei: ' + file.name + ' (' + Math.round(file.size/1024) + ' KB)', 'ok');
-      startAR(URL.createObjectURL(file));
-    });
-  }
-
-  function startAR(url) {
-    uploadOverlay.classList.add('hidden');
-    setStatus('AR wird geladen…');
+  window.startAR = function() {
+    if (!libsReady) {
+      log('Libs noch nicht bereit — bitte warten', 'wait');
+      return;
+    }
+    startOverlay.classList.add('hidden');
+    setStatus('AR wird gestartet…');
     log('AR Scene wird gebaut…');
 
     arContainer.innerHTML = `
       <a-scene
-        mindar-image="imageTargetSrc: ${url}; autoStart: true; uiLoading: no; uiError: no; uiScanning: no;"
+        mindar-image="imageTargetSrc: ${MIND_URL}; autoStart: true; uiLoading: no; uiError: no; uiScanning: no;"
         color-space="sRGB"
         renderer="colorManagement: true"
         vr-mode-ui="enabled: false"
@@ -146,8 +140,8 @@
     setTimeout(() => {
       const scene = arContainer.querySelector('a-scene');
       if (!scene) { log('Scene nicht gefunden!', 'err'); return; }
-      log('Scene Element OK', 'ok');
-      scene.addEventListener('loaded', () => { log('Scene loaded ✓', 'ok'); setStatus('Kamera läuft — auf Bild richten'); });
+      log('Scene OK', 'ok');
+      scene.addEventListener('loaded', () => { log('Scene loaded ✓', 'ok'); setStatus('Kamera läuft — auf cobas richten'); });
       scene.addEventListener('arReady', () => { log('AR ready ✓', 'ok'); setStatus('Bereit — Handy auf Bild richten'); });
       scene.addEventListener('arError', (e) => { log('AR Error: ' + JSON.stringify(e.detail), 'err'); });
       const target = document.getElementById('ar-target');
@@ -156,7 +150,7 @@
         target.addEventListener('targetLost', () => { log('Marker verloren', 'wait'); setStatus('Suche Marker…'); });
       }
     }, 2000);
-  }
+  };
 </script>
 </body>
 </html>
